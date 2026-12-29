@@ -1,0 +1,487 @@
+package barfsuite.extensions;
+
+import barfsuite.ui.Glyphs;
+import barfsuite.ui.Lang;
+import barfsuite.ui.Theme;
+import barfsuite.ui.Ui;
+
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Extensions > Installed: the loaded extensions table with Add / Remove / Up /
+ * Down, and Details / Output / Errors for the selected one. Add opens the
+ * {@link LoadExtensionDialog}; a loaded entry records its type, file and
+ * status. The panel shows what the {@link ExtensionLoader} holds and owns
+ * nothing of its own: loading an extension runs its declared entry point, on a
+ * thread of the extension's own, and adds the tabs and menus it declares.
+ */
+public final class InstalledPanel extends JPanel {
+    public static final long serialVersionUID = 2292797379165470852L;
+
+    private static final String[] COLUMNS = {Lang.t("Loaded", "Carregada"), Lang.t("Type", "Tipo"), Lang.t("Name", "Nome"),
+            Lang.t("System impact", "Impacto no sistema"), Lang.t("Auto-reload", "Auto-recarregar")};
+
+    private final ExtensionLoader loader;
+    /** The entries the table's rows show, in row order; replaced whenever the loader's list changes. */
+    private List<LoadedExtension> rows = new ArrayList<>();
+    private boolean syncing;
+
+    private final DefaultTableModel model = new DefaultTableModel(COLUMNS, 0) {
+        @Override public Class<?> getColumnClass(int c) {
+            return (c == 0 || c == 4) ? Boolean.class : c == 3 ? Integer.class : String.class;
+        }
+        @Override public boolean isCellEditable(int r, int c) { return c == 0 || c == 4; }
+    };
+    private final JTable table = new JTable(model);
+    private final DefaultTableModel details = new DefaultTableModel(new Object[]{Lang.t("Item", "Item"), Lang.t("Detail", "Detalhe")}, 0) {
+        @Override public boolean isCellEditable(int r, int c) { return false; }
+    };
+    private final JTextArea output = console();
+    private final JTextArea errors = console();
+    private final JCheckBox loadedBox = Ui.check("Extension loaded", "Extensão carregada", false);
+    private final JButton resume = Ui.button("Resume", "Retomar", "Start sending events to this extension again", "Volta a enviar eventos a esta extensão");
+
+    // While no extension is picked the Details pane gives way to a friendly
+    // hint; with none loaded at all it points at Add instead.
+    private final JPanel detailsPane = new JPanel(new CardLayout());
+    private final JPanel noSelection = barfsuite.ui.EmptyState.of(barfsuite.ui.EmptyState.art(), 43,
+            Lang.t("No extension selected", "Nenhuma extensão selecionada"),
+            Lang.t("Select an extension in the list to see its details, output and errors.",
+                    "Selecione uma extensão na lista para ver os detalhes, a saída e os erros dela."),
+            340, barfsuite.ui.Theme.BG);
+    private final JPanel noExtensions = barfsuite.ui.EmptyState.of(barfsuite.ui.EmptyState.art(), 43,
+            Lang.t("No extensions loaded", "Nenhuma extensão carregada"),
+            Lang.t("Click Add to load an extension from a file. Its details, output and errors appear here.",
+                    "Clique em Adicionar para carregar uma extensão a partir de um arquivo. Os detalhes, a saída e os erros dela aparecem aqui."),
+            340, barfsuite.ui.Theme.BG);
+
+    public InstalledPanel(ExtensionLoader loader) {
+        super(new BorderLayout());
+        this.loader = loader;
+        setOpaque(true);
+        setBackground(Theme.BG);
+
+        JButton add = Ui.button("Add", "Adicionar", "Load an extension from a file", "Carrega uma extensão a partir de um arquivo");
+        JButton remove = Ui.button("Remove", "Remover", "Unload the selected extension", "Descarrega a extensão selecionada");
+        JButton up = Ui.button(Lang.t("Up", "Subir"));
+        JButton down = Ui.button(Lang.t("Down", "Descer"));
+        // Nothing to remove or move until a row is picked, as in the reference.
+        Runnable picked = () -> { boolean on = selected() != null; remove.setEnabled(on); up.setEnabled(on); down.setEnabled(on);
+            LoadedExtension x = selected(); resume.setEnabled(x != null && x.unresponsive && x.module != null); };
+        add.addActionListener(e -> {
+            LoadExtensionDialog.Result r = LoadExtensionDialog.show(this);
+            if (r == null) return;
+            // An extension is a program: it runs with everything Barf Suite can
+            // reach. That is said, and agreed to, before a jar is loaded.
+            if (!trusted(r.file())) return;
+            select(loader.add(r.type(), r.file(), true));
+        });
+        remove.addActionListener(e -> { LoadedExtension x = selected(); if (x != null) loader.remove(x); });
+        up.addActionListener(e -> { LoadedExtension x = selected(); if (x != null) loader.move(x, -1); });
+        down.addActionListener(e -> { LoadedExtension x = selected(); if (x != null) loader.move(x, 1); });
+        resume.addActionListener(e -> { LoadedExtension x = selected(); if (x != null) loader.resume(x); });
+
+        Ui.styleTable(table);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        // Name takes the room the reference gives its name and two unshipped
+        // columns; the header columns grow with the font so "Loaded" and
+        // "Auto-reload" never truncate into ellipses.
+        int g = Ui.fontGrowth();
+        Ui.exactWidths(table, 64 + 9 * g, 97 + 24 * g, 549, 194 + 40 * g, 64 + 17 * g);
+        table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        table.putClientProperty(Ui.KEEP_WIDTHS, Boolean.TRUE);
+        table.getColumnModel().getColumn(3).setCellRenderer(new MeterRenderer());
+        // An extension the watchdog has marked shows so in the table itself, not only in its details.
+        table.getColumnModel().getColumn(2).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
+            @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean focus, int r, int c) {
+                Component cell = super.getTableCellRendererComponent(t, v, sel, focus, r, c);
+                int row = table.convertRowIndexToModel(r);
+                LoadedExtension x = row >= 0 && row < rows.size() ? rows.get(row) : null;
+                if (x != null && x.unresponsive) {
+                    setText(v + Lang.t(" (unresponsive)", " (sem resposta)"));
+                    setForeground(Ui.SEV_HIGH);
+                    setToolTipText(x.module != null
+                            ? Lang.t("It is unresponsive: new events to it are paused. Remove it, or resume it from Details.",
+                                     "Está sem resposta: novos eventos a ela estão pausados. Remova-a ou retome-a em Detalhes.")
+                            : Lang.t("It is unresponsive, and ", "Está sem resposta, e ")
+                              + Character.toLowerCase(x.status.charAt(0)) + x.status.substring(1) + ".");
+                } else {
+                    setForeground(sel ? Theme.TEXT : Theme.MUTED);
+                    setToolTipText(null);
+                }
+                return cell;
+            }
+        });
+        model.addTableModelListener(e -> {
+            if (syncing) return;
+            int r = e.getFirstRow();
+            if (r < 0 || r >= rows.size()) return;
+            // The loader changes the row, and the table is then brought back into step with it.
+            syncing = true;
+            try {
+                if (e.getColumn() == 0) loader.setLoaded(rows.get(r), Boolean.TRUE.equals(model.getValueAt(r, 0)));
+                if (e.getColumn() == 4) loader.setAutoReload(rows.get(r), Boolean.TRUE.equals(model.getValueAt(r, 4)));
+            } finally { syncing = false; }
+        });
+        table.getSelectionModel().addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) { showSelected(); picked.run(); } });
+        picked.run();
+
+        // The heading with the help mark at the far right, then the one-line
+        // description with the search box at its right.
+        JLabel blurb = Ui.label(Lang.t("Extensions let you customise Barf Suite's behaviour using your own or third-party code.",
+                "Extensões permitem personalizar o comportamento do Barf Suite com código seu ou de terceiros."));
+        blurb.setForeground(Theme.TEXT);
+        JTextField find = Ui.searchField(18);
+        javax.swing.table.TableRowSorter<DefaultTableModel> sorter = new barfsuite.ui.NumberSorter<>(model);
+        table.setRowSorter(sorter);
+        find.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            void go() {
+                String q = find.getText().strip();
+                sorter.setRowFilter(q.isEmpty() ? null
+                        : RowFilter.regexFilter("(?i)" + java.util.regex.Pattern.quote(q), 1, 2));
+            }
+            public void insertUpdate(javax.swing.event.DocumentEvent e)  { go(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e)  { go(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { go(); }
+        });
+        find.setColumns(0);
+        Ui.sized(find, Ui.fontGrowth() > 0 ? 230 : 233);
+        JButton help = Ui.helpButton(Lang.t("Extensions", "Extensões"),
+                Lang.t("An extension is a jar whose classes implement the suite's tool-module contract. "
+                + "Loading an extension runs its entry point and adds the tabs and menus it declares.",
+                       "Uma extensão é um jar cujas classes implementam o contrato de tool-module da suíte. "
+                + "Carregar uma extensão executa seu ponto de entrada e adiciona as abas e menus que ela declara."));
+        help.setIcon(Glyphs.help(Ui.fontGrowth() > 0 ? 22 : 21, Theme.TEXT));
+        help.setBorder(Ui.fontGrowth() > 0 ? Ui.pad(0, 0, 0, 1) : null);
+        JPanel headRow = new JPanel(new BorderLayout());
+        headRow.setOpaque(false);
+        JLabel title = Ui.heading("Barf Suite extensions", "Extensões do Barf Suite");
+        title.setBorder(Ui.fontGrowth() > 0 ? Ui.pad(0, 0, 2, 0) : Ui.pad(1, 0, 1, 0));
+        headRow.add(title, BorderLayout.WEST);
+        headRow.add(help, BorderLayout.EAST);
+        headRow.setPreferredSize(new Dimension(10, Math.max(Ui.fontGrowth() > 0 ? 22 : 21, headRow.getPreferredSize().height)));
+        JPanel blurbRow = new JPanel(new BorderLayout());
+        blurbRow.setOpaque(false);
+        blurbRow.setBorder(Ui.pad(0, 0, 9, 0));
+        blurbRow.add(blurb, BorderLayout.CENTER);
+        blurbRow.add(find, BorderLayout.EAST);
+        Ui.sized(blurbRow, 10);
+
+        for (JButton b : new JButton[] { add, remove, up, down }) b.setBorder(Ui.pad(Ui.fontGrowth() > 0 ? 2 : 0, 0, 0, 0));
+        final boolean big = Ui.fontGrowth() > 0;
+        JPanel block = new JPanel(new GridLayout(4, 1, 0, big ? 6 : 5));
+        block.setOpaque(false);
+        block.add(add); block.add(remove); block.add(up); block.add(down);
+        block.setPreferredSize(big ? new Dimension(Ui.buttonBlock(4).width, 4 * 23 + 3 * 6) : Ui.buttonBlock(4));
+        // At 13px the table is taller than the four buttons, which keep their height at its top.
+        JPanel buttons = new JPanel(new BorderLayout());
+        buttons.setOpaque(false);
+        buttons.add(block, BorderLayout.NORTH);
+        JScrollPane sp = Ui.scroll(table);
+        sp.setPreferredSize(new Dimension(600, 103 + Math.round(23.5f * Ui.fontGrowth())));   // 150 at 13px, as measured
+        JPanel tableRow = new JPanel(new BorderLayout(10, 0));
+        tableRow.setOpaque(false);
+        tableRow.add(buttons, BorderLayout.WEST);
+        tableRow.add(sp, BorderLayout.CENTER);
+
+        JPanel centre = barfsuite.ui.Sections.column(0, barfsuite.ui.Sections.fill(headRow), barfsuite.ui.Sections.gap(big ? 11 : 10),
+                barfsuite.ui.Sections.fill(blurbRow), barfsuite.ui.Sections.gap(15), barfsuite.ui.Sections.fill(tableRow));
+        centre.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER), Ui.pad(big ? 11 : 10, 15, 17, 15)));
+
+        add(top(buildImpactStrip(), centre), BorderLayout.NORTH);
+
+        // Details: whether the chosen extension is loaded, then what is known about it.
+        loadedBox.setBorder(null);
+        loadedBox.setOpaque(false);
+        loadedBox.addActionListener(e -> {
+            LoadedExtension x = selected();
+            if (x != null) loader.setLoaded(x, loadedBox.isSelected());
+        });
+        JButton loadedHelp = Ui.helpButton(Lang.t("Extension loaded", "Extensão carregada"),
+                Lang.t("Clear the checkbox to disable the extension without removing it from the list; select it to load the extension again.",
+                        "Desmarque a caixa para desativar a extensão sem removê-la da lista; marque-a para carregar a extensão novamente."));
+        loadedHelp.setIcon(Glyphs.help(Ui.fontGrowth() > 0 ? 22 : 21, Theme.TEXT));
+        loadedHelp.setBorder(Ui.fontGrowth() > 0 ? Ui.pad(0, 0, 0, 1) : null);
+        resume.setEnabled(false);
+        JPanel east = new JPanel(new BorderLayout(8, 0));
+        east.setOpaque(false);
+        east.add(resume, BorderLayout.WEST);
+        east.add(loadedHelp, BorderLayout.EAST);
+        JPanel loadedRow = new JPanel(new BorderLayout());
+        loadedRow.setOpaque(false);
+        loadedRow.setBorder(big ? Ui.pad(11, 2, 11, 0) : Ui.pad(10, 2, 10, 0));
+        loadedRow.add(loadedBox, BorderLayout.WEST);
+        loadedRow.add(east, BorderLayout.EAST);
+        loadedRow.setPreferredSize(new Dimension(10, Math.max(big ? 44 : 41, loadedRow.getPreferredSize().height)));
+
+        JTable dt = new JTable(details);
+        Ui.styleTable(dt);
+        Ui.exactWidths(dt, 210, 480);
+        dt.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        dt.putClientProperty(Ui.KEEP_WIDTHS, Boolean.TRUE);
+        JPanel detailsTab = new JPanel(new BorderLayout());
+        detailsTab.setBackground(Theme.BG);
+        detailsTab.setBorder(Ui.pad(0, 15, 0, 15));
+        detailsTab.add(loadedRow, BorderLayout.NORTH);
+        detailsTab.add(Ui.scroll(dt), BorderLayout.CENTER);
+        detailsPane.setOpaque(false);
+        detailsPane.add(detailsTab, "details");
+        detailsPane.add(noSelection, "empty");
+        detailsPane.add(noExtensions, "none");
+
+        JTabbedPane detail = new JTabbedPane();
+        detail.setFont(Ui.PLAIN);
+        detail.setBorder(Ui.pad(2, 0, 0, 0));
+        detail.putClientProperty(barfsuite.ui.theme.FlatTabbedPaneUI.LEFT_INSET, 15);
+        // These three are underlined in the text's own grey, not the accent.
+        // missing token: a muted tab-underline grey for the dark theme; the
+        // theme has no token between DISABLED_TEXT and TEXT at this lightness,
+        // so the historical fixed 0xBBBBBB stays.
+        detail.putClientProperty(barfsuite.ui.theme.FlatTabbedPaneUI.UNDERLINE,
+                Theme.dark ? new Color(0xBB, 0xBB, 0xBB) : Theme.DISABLED_TEXT);
+        detail.addTab(Lang.t("Details", "Detalhes"), detailsTab);
+        detail.addTab(Lang.t("Output", "Saída"), padded(Ui.scroll(output)));
+        detail.addTab(Lang.t("Errors", "Erros"), padded(Ui.scroll(errors)));
+
+        add(detail, BorderLayout.CENTER);
+        updateTotalImpact();
+        loader.addListener(this::changed);
+        sync();
+        showSelected();
+    }
+
+    /** Ask before a jar is loaded: its code runs with the same access as Barf Suite itself. */
+    private boolean trusted(java.io.File jar) {
+        int go = JOptionPane.showOptionDialog(SwingUtilities.getWindowAncestor(this),
+                Lang.t("An extension runs with the same access as Barf Suite itself: your files,\n"
+                + "your network and everything in this project. It also loads again each\n"
+                + "time Barf Suite starts, while its Auto-reload box is ticked.\n\n"
+                + "Load ", "Uma extensão roda com o mesmo acesso do próprio Barf Suite: seus arquivos,\n"
+                + "sua rede e tudo neste projeto. Ela também é carregada novamente a cada\n"
+                + "inicialização do Barf Suite, enquanto a caixa Auto-recarregar estiver marcada.\n\n"
+                + "Carregue ") + jar.getName() + Lang.t(" only if you trust where it came from.",
+                        " apenas se você confia na origem dela."),
+                Lang.t("Load extension", "Carregar extensão"), JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null,
+                new Object[]{ Lang.t("Load", "Carregar"), Lang.t("Cancel", "Cancelar") }, Lang.t("Cancel", "Cancelar"));
+        return go == 0;
+    }
+
+    private static JPanel top(JComponent north, JComponent centre) {
+        JPanel top = new JPanel(new BorderLayout());
+        top.setOpaque(false);
+        top.add(north, BorderLayout.NORTH);
+        top.add(centre, BorderLayout.CENTER);
+        return top;
+    }
+
+    private static JComponent padded(JComponent c) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBackground(Theme.BG);
+        p.setBorder(Ui.pad(10, 15, 0, 15));
+        p.add(c, BorderLayout.CENTER);
+        return p;
+    }
+
+    /** The meter of the impact strip: a rounded track 324 by 10 with the fill over it. */
+    private static final class Meter extends JComponent {
+    public static final long serialVersionUID = -3765490879523737551L;
+        int value;
+        Color fill = Theme.CONTROL;
+        Meter() { setPreferredSize(new Dimension(324 + Math.round(24.5f * Ui.fontGrowth()), 10)); }
+        @Override protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(Theme.SURFACE);
+            g2.fillRoundRect(0, 0, getWidth(), getHeight(), 4, 4);
+            if (value > 0) {
+                g2.setColor(fill);
+                g2.fillRoundRect(0, 0, Math.max(6, getWidth() * value / 100), getHeight(), 4, 4);
+            }
+            g2.dispose();
+        }
+    }
+
+    /** The mark of the impact strip: a small dial with its needle. */
+    private static Icon dial() {
+        return new Icon() {
+            @Override public int getIconWidth() { return 14; }
+            @Override public int getIconHeight() { return 14; }
+            @Override public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+                g2.setColor(Theme.TEXT);
+                g2.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new java.awt.geom.Arc2D.Double(x + 0.8, y + 2.2, 12.4, 12.4, 0, 180, java.awt.geom.Arc2D.OPEN));
+                g2.draw(new java.awt.geom.Line2D.Double(x + 7, y + 8.6, x + 10.2, y + 5.2));
+                g2.fill(new java.awt.geom.Ellipse2D.Double(x + 5.8, y + 7.4, 2.4, 2.4));
+                g2.dispose();
+            }
+        };
+    }
+
+    private Meter totalImpactBar;
+    private JLabel totalImpactWord;
+
+    /**
+     * The strip the reference shows above the table: the combined estimated
+     * system impact of every loaded extension, as a word and a meter.
+     */
+    private JComponent buildImpactStrip() {
+        // A 50px band with a hairline beneath: the mark at 15, the caption at
+        // 39, the word at 219 and the meter at 259.
+        JPanel strip = new JPanel(null) {
+            @Override public void doLayout() {
+                int n = 0;
+                // At the usual 13px: 15, 41, 248 and 295, in a band two pixels shorter.
+                int g = Ui.fontGrowth(), band = 50 - g;
+                int[] xs = { 15, 39 + g, 219 + Math.round(14.5f * g), 259 + 18 * g };
+                for (Component c : getComponents()) {
+                    Dimension d = c.getPreferredSize();
+                    c.setBounds(xs[n++], (band - d.height) / 2, n == 2 ? 175 + 15 * g : d.width, d.height);
+                }
+            }
+        };
+        strip.setOpaque(false);
+        strip.setPreferredSize(new Dimension(10, 51 - Ui.fontGrowth()));
+        strip.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER));
+        totalImpactWord = Ui.bold(Lang.t("None", "Nenhum"));
+        totalImpactWord.setForeground(Theme.TEXT);
+        totalImpactBar = new Meter();
+        strip.add(new JLabel(dial()));
+        strip.add(Ui.label(Lang.t("Total estimated system impact:", "Impacto total estimado no sistema:")));
+        strip.add(totalImpactWord);
+        strip.add(totalImpactBar);
+        return strip;
+    }
+
+    /** Recompute the combined impact from the loaded extensions and show it. */
+    private void updateTotalImpact() {
+        if (totalImpactBar == null) return;
+        int total = 0;
+        for (LoadedExtension x : rows) if (x.loaded) total += x.impact;
+        total = Math.min(100, total);
+        totalImpactBar.value = total;
+        totalImpactBar.fill = total < 25 ? Theme.CONTROL : total < 60 ? Ui.SEV_MEDIUM : Ui.SEV_HIGH;
+        totalImpactBar.repaint();
+        totalImpactWord.setText(total == 0 ? Lang.t("None", "Nenhum") : impactLabel(total));
+    }
+
+    private static String impactLabel(int score) {
+        return score < 25 ? Lang.t("Low", "Baixo") : score < 60 ? Lang.t("Medium", "Médio") : Lang.t("High", "Alto");
+    }
+
+    /** The system-impact cell: a short bar with its Low / Medium / High word. */
+    private static final class MeterRenderer extends javax.swing.table.DefaultTableCellRenderer {
+    public static final long serialVersionUID = -9117049581991533072L;
+        private final JPanel row = new JPanel(new BorderLayout(6, 0));
+        private final JProgressBar bar = new JProgressBar(0, 100);
+        private final JLabel word = new JLabel();
+        MeterRenderer() {
+            bar.setBorderPainted(false);
+            bar.setPreferredSize(new Dimension(56, 6));
+            word.setFont(Ui.PLAIN);
+            row.setBorder(Ui.pad(0, 4, 0, 4));
+            row.add(bar, BorderLayout.CENTER);
+            row.add(word, BorderLayout.EAST);
+        }
+        @Override public Component getTableCellRendererComponent(JTable t, Object v, boolean sel,
+                boolean focus, int r, int c) {
+            int score = v instanceof Integer i ? i : 0;
+            bar.setValue(score);
+            bar.setForeground(score < 25 ? Theme.CONTROL : score < 60 ? Ui.SEV_MEDIUM : Ui.SEV_HIGH);
+            word.setText(impactLabel(score));
+            word.setForeground(sel ? Theme.TEXT : Theme.MUTED);
+            row.setBackground(sel ? t.getSelectionBackground() : t.getBackground());
+            row.setOpaque(true);
+            return row;
+        }
+    }
+
+    private static JTextArea console() {
+        JTextArea a = new JTextArea();
+        a.setEditable(false);
+        a.setFont(Ui.MONO);
+        return a;
+    }
+
+    // ---- showing the loader's list ----
+
+    private LoadedExtension selected() {
+        int r = table.getSelectedRow();
+        if (r < 0) return null;
+        int m = table.convertRowIndexToModel(r);
+        return m >= 0 && m < rows.size() ? rows.get(m) : null;
+    }
+
+    private void select(LoadedExtension x) {
+        int r = viewRow(x);
+        if (r >= 0) table.setRowSelectionInterval(r, r);
+    }
+
+    private int viewRow(LoadedExtension x) {
+        for (int m = 0; m < rows.size(); m++) if (rows.get(m) == x) return table.convertRowIndexToView(m);
+        return -1;
+    }
+
+    /** The loader says something changed: bring the table back into step with its list, keeping the selection, and show the selected row. */
+    private void changed() {
+        LoadedExtension was = selected();
+        sync();
+        if (was != null && rows.contains(was)) select(was);
+        showSelected();
+    }
+
+    private void sync() {
+        syncing = true;
+        try {
+            List<LoadedExtension> now = loader.items();
+            boolean same = now.size() == rows.size();
+            if (same) for (int i = 0; i < now.size(); i++) if (now.get(i) != rows.get(i)) { same = false; break; }
+            if (!same) {
+                model.setRowCount(0);
+                rows = now;
+                for (LoadedExtension x : rows) model.addRow(values(x));
+            } else {
+                for (int i = 0; i < rows.size(); i++) {
+                    Object[] v = values(rows.get(i));
+                    for (int c = 0; c < v.length; c++) if (!Objects.equals(model.getValueAt(i, c), v[c])) model.setValueAt(v[c], i, c);
+                }
+            }
+        } finally { syncing = false; }
+        updateTotalImpact();
+    }
+
+    private static Object[] values(LoadedExtension x) {
+        return new Object[]{ x.loaded, x.type, x.name, x.impact, x.autoReload };
+    }
+
+    private void showSelected() {
+        details.setRowCount(0);
+        output.setText("");
+        errors.setText("");
+        LoadedExtension x = selected();
+        ((CardLayout) detailsPane.getLayout()).show(detailsPane,
+                x == null ? (rows.isEmpty() ? "none" : "empty") : "details");
+        loadedBox.setEnabled(x != null);
+        resume.setEnabled(x != null && x.unresponsive && x.module != null);
+        loadedBox.setSelected(x != null && x.loaded);
+        if (x == null) return;
+        details.addRow(new Object[]{Lang.t("Name", "Nome"), x.name});
+        details.addRow(new Object[]{Lang.t("Type", "Tipo"), x.type});
+        details.addRow(new Object[]{Lang.t("File", "Arquivo"), x.file.getAbsolutePath()});
+        details.addRow(new Object[]{Lang.t("Status", "Status"), x.status});
+        if (!x.note.isEmpty()) details.addRow(new Object[]{Lang.t("Why", "Motivo"), x.note});
+        details.addRow(new Object[]{Lang.t("Loaded", "Carregada"), x.loaded ? Lang.t("Yes", "Sim") : Lang.t("No", "Não")});
+        details.addRow(new Object[]{Lang.t("System impact", "Impacto no sistema"), impactLabel(x.impact) + " (" + x.impact + Lang.t(" of 100", " de 100") + ")"});
+        details.addRow(new Object[]{Lang.t("Auto-reload", "Auto-recarregar"), x.autoReload ? Lang.t("Yes", "Sim") : Lang.t("No", "Não")});
+        output.setText(x.output.toString());
+        errors.setText(x.errors.toString());
+    }
+}

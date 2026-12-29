@@ -1,0 +1,13 @@
+<zapaddon>
+    <name>Barf Suite gate</name>
+    <version>@VERSION@</version>
+    <status>release</status>
+    <description>Holds scanner requests while a scan's session is being restored or the scan is paused, applies the scan's session, and reports which rules an audit has run on which addresses.</description>
+    <author>Barf Suite</author>
+    <url>https://github.com/OffSec30/barf-suite</url>
+    <changes></changes>
+    <extensions>
+        <extension>barfsuite.gate.ExtensionGate</extension>
+    </extensions>
+    <not-before-version>2.17.0</not-before-version>
+</zapaddon>

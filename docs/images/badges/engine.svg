@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="190" height="30" role="img" aria-label="engine: OWASP ZAP">
+  <clipPath id="r"><rect width="190" height="30" rx="6"/></clipPath>
+  <g clip-path="url(#r)">
+    <rect width="190" height="30" fill="#26272f"/>
+    <rect x="82" width="108" height="30" fill="#1b2a20"/>
+    <rect x="82" width="2" height="30" fill="#3fe07f" fill-opacity="0.4"/>
+  </g>
+  <rect width="190" height="30" rx="6" fill="none" stroke="#45464f"/>
+  <g font-family="ui-monospace,'Cascadia Mono','JetBrains Mono',Menlo,Consolas,monospace" font-size="14">
+    <text x="41" y="20" text-anchor="middle" fill="#99a1b2">engine</text>
+    <text x="136" y="20" text-anchor="middle" fill="#3fe07f">OWASP ZAP</text>
+  </g>
+</svg>

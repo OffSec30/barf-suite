@@ -1,0 +1,86 @@
+# Pinned versions of the tools Barf Suite bundles or vendors, and the sha256 of
+# every artifact the fetch scripts download. This is the single source of
+# truth: the fetch scripts install exactly these bytes, and tools/
+# check-updates.sh compares versions against upstream. Bump a version and its
+# hash together as part of a release, then re-run the matching fetch script.
+
+CHROMIUM_REVISION=1739897
+# Google's snapshot storage publishes no sha256, so these are the hashes of the
+# pinned revision's archives, recorded when they were fetched. fetch-browser.sh
+# refuses an archive that does not match.
+CHROMIUM_CHROME_SHA256=1e91cc79f03fdc3ee88ec41d83916363486f54196cf7d5dffedad4b6574537fa
+CHROMIUM_DRIVER_SHA256=322d5da8574828f52e6f975ed20a5cb5d8835dcc4667207585f95a8e22525e5c
+# Apple Silicon macOS. Snapshots are not built for every revision on every
+# platform, so the Mac has its own pin: the nearest Mac_Arm build to the Linux one.
+CHROMIUM_REVISION_MAC_ARM=1739876
+CHROMIUM_CHROME_SHA256_MAC_ARM=7e3ba9bc8065d2f4616727fcacc47c6e48dea6f682cb9e6f62a655e826811880
+CHROMIUM_DRIVER_SHA256_MAC_ARM=bb7594fe4904987d5216d3ffb184d18085d5815e1c7df8eb498b1fadb9778d7e
+# 64-bit Windows, with its own pin for the same reason: the nearest Win_x64 build.
+CHROMIUM_REVISION_WINDOWS=1739871
+CHROMIUM_CHROME_SHA256_WINDOWS=1f64ba54679753406996d4f67de232fe9eb0f9ded142a172ed66791cdb37895e
+CHROMIUM_DRIVER_SHA256_WINDOWS=640c74be989045ffc147b029831890cc8c5078376d04be5243dbf4e72f897444
+# The jars vendored in lib/, as published on Maven Central. tools/check-updates.sh
+# checks the files in lib/ against these hashes as well as for newer versions.
+BOUNCYCASTLE_VERSION=1.87
+BOUNCYCASTLE_PROV_SHA256=12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa
+BOUNCYCASTLE_PKIX_SHA256=a44be2660d72ed88673372b8cc2d53a25a5aaf27122fb803ed93f07147536aa1
+BOUNCYCASTLE_UTIL_SHA256=af46dd381553fdc466cd0c18f8bf2144c7dbcb7337eee3e16cab15e96613ddf0
+BROTLI_DEC_VERSION=0.1.2
+BROTLI_DEC_SHA256=615c0c3efef990d77831104475fba6a1f7971388691d4bad1471ad84101f6d52
+
+# OWASP ZAP engine (crawl + active scan backend, run headless)
+ZAP_VERSION=2.17.1
+ZAP_SHA256=2701b3e6b2df74d6c68af6aa3a1bbe0185eb3ba56c304fd48e921c4beefa5070
+
+# Extra ZAP add-ons not in the Core package, fetched from the ZAP marketplace so
+# the AJAX spider (JavaScript-rendered crawl) works. spiderAjax needs a newer
+# commonlib than Core ships, so commonlib is upgraded too. Keep these compatible
+# with ZAP_VERSION (see the ZapVersions-2.17 manifest).
+ZAP_ADDON_SELENIUM=15.62.0
+ZAP_ADDON_SPIDERAJAX=23.33.0
+ZAP_ADDON_COMMONLIB=1.45.0
+
+# Beta scan-rule packs (not in Core): many more active and passive checks than
+# the release packs alone. Beta rules are widely used and reasonably stable; alpha is
+# deliberately not bundled (experimental, noisier).
+ZAP_ADDON_ASCANRULES_BETA=68
+ZAP_ADDON_PSCANRULES_BETA=50
+
+# sha256 of each add-on above, in the same order: selenium, spiderAjax,
+# commonlib, ascanrulesBeta, pscanrulesBeta.
+ZAP_ADDON_SELENIUM_SHA256=24d06ad871bbdeced48dfbd561cb8179fbad3dccc86e33d149748bec0da4b7ab
+ZAP_ADDON_SPIDERAJAX_SHA256=38ce8c3d68fe460a17762af40d22cd43f5dc6a5cab5d7538801c8057e30198c6
+ZAP_ADDON_COMMONLIB_SHA256=f09eb7f64708be0781f7b443462d0fad33c272ccb115f0760522e00472750dfc
+ZAP_ADDON_ASCANRULES_BETA_SHA256=8bd739299cdcec606a69630e6635dc473b3c26d2eb24b26e70a94f8b774a367c
+ZAP_ADDON_PSCANRULES_BETA_SHA256=a979f7cd5d8be10e0338b417e006ec1e2f6ec79101010d570ddb5199892e921b
+
+# Portable JDK used to compile Barf Suite and build the AppImage runtime.
+# Temurin is built on an old glibc, so the AppImage runs on mainstream Linux.
+# The full release (not just the major) is pinned, plus the tarball's sha256,
+# so every machine fetches the same bytes.
+JDK_VERSION=25.0.5.1+2
+JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+# The same release for 64-bit Windows, used to build the Windows package.
+JDK_SHA256_WINDOWS=849d380ab0a64d9098e7d3a2de28beb73841c3b255c8284f019ccd8748c5eb5b
+# The same release for Apple Silicon macOS (aarch64), used to build the .app.
+JDK_SHA256_MAC_ARM=248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b
+
+# appimagetool packs the release AppImage. Pinned by version and hash because
+# the packaging script executes it.
+APPIMAGETOOL_VERSION=1.9.1
+APPIMAGETOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+# The runtime at the head of the AppImage (AppImage/type2-runtime, published
+# only as a rolling "continuous" build, so it is pinned by hash alone). Fetch a
+# newer one and update this hash to take an upstream change.
+APPIMAGE_RUNTIME_SHA256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+ZAP_ADDON_REPLACER=22
+ZAP_ADDON_REPLACER_SHA256=e2cc4478f69fb0ea3fd65f21449e09664ae128df7b3903f1a1aa3ec026ed5b51
+ZAP_ADDON_SCRIPTS=45.20.0
+ZAP_ADDON_SCRIPTS_SHA256=7f80df5e1bd692af6827c7d9b950ccda5ef9fd67e641969100d11011f057fe6d
+ZAP_ADDON_ZEST=48.14.0
+ZAP_ADDON_ZEST_SHA256=27a8833d3d692c8e18337d2133e983956fe25ba920be0639d3067069cea50051
+ZAP_ADDON_AUTHHELPER=0.44.0
+ZAP_ADDON_AUTHHELPER_SHA256=40a52308a5d40074222f1d669712c7f59e0d9a35a948b5bb7f8e00057c01f5a0
+# Barf Suite's own engine add-on (engine-addon/), built by tools/build-gate.sh.
+# Raise this whenever its source changes, so unpacked engines are replaced.
+BARFSUITE_GATE_VERSION=5

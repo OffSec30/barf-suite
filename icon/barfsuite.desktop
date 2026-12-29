@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Barf Suite
+GenericName=Intercepting Proxy
+Comment=Intercept, inspect, replay and scan HTTP and HTTPS traffic
+Icon=barfsuite
+Terminal=false
+Categories=Development;Security;Network;
+Keywords=proxy;security;http;intercept;pentest;scanner;

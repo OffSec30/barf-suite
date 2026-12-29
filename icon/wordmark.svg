@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 80" width="400" height="80" role="img" aria-label="Barf Suite">
+  <rect x="2" y="4" width="72" height="72" rx="16" fill="#17172C"/>
+  <g fill="none" stroke="#3FE07F" stroke-width="9" stroke-linejoin="round" transform="translate(10 12) scale(0.29)">
+    <path d="M100 6 C 55 6 22 38 22 82 C 22 106 31 124 46 136 L 46 162 C 46 170 52 176 60 176 L 140 176 C 148 176 154 170 154 162 L 154 136 C 169 124 178 106 178 82 C 178 38 145 6 100 6 Z"/>
+    <ellipse cx="72" cy="86" rx="15" ry="18" fill="#3FE07F" stroke="none"/>
+    <ellipse cx="128" cy="86" rx="15" ry="18" fill="#3FE07F" stroke="none"/>
+    <path d="M78 150 V 176 M 100 150 V 176 M 122 150 V 176" stroke-linecap="round"/>
+  </g>
+  <text x="88" y="52" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="700" letter-spacing="-1"><tspan fill="#17172C">Barf</tspan><tspan fill="#0C9E58"> Suite</tspan></text>
+</svg>
